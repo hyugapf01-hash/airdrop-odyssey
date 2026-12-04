@@ -11,6 +11,16 @@
 // Serve it locally with `node serve.ts`, then open http://localhost:8080.
 // Outside the grader's container, MAKEFUN_OUTPUT_DIR stands in for /output:
 //   mkdir -p out && MAKEFUN_OUTPUT_DIR=out node main.ts
+//
+// Airdrop Odyssey (this entry): a Web3 space exploration game built on the starter's
+// shape. game/ holds the playable game — a ship crossing five chain-worlds, mining BTC,
+// dodging quantum storms and hacker ships, unlocking quantum-encrypted vaults and collecting
+// escalating airdrops — and screenshots/ holds four real renders of its own code (title,
+// mid-flight, vault, win). The steps below keep the starter's shape: copy game/ and
+// screenshots/ to /output, then write dossier.json. The only additions are a screenshot
+// count check (the bounty wants 3 or 4) and a short build summary on stdout, so a local
+// run shows at a glance what was handed in. Neither touches /output's bytes: the grader
+// runs this program twice and the two runs must write the same bytes.
 
 import { cpSync, existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { closeSync, lstatSync, openSync, readdirSync, readSync } from 'node:fs';
@@ -26,6 +36,17 @@ mkdirSync(out, { recursive: true });
 cpSync(join(here, 'game'), join(out, 'game'), { recursive: true });
 mkdirSync(join(out, 'screenshots'), { recursive: true });
 if (existsSync(join(here, 'screenshots'))) cpSync(join(here, 'screenshots'), join(out, 'screenshots'), { recursive: true });
+
+// Airdrop Odyssey: the bounty wants 3 or 4 screenshots, the first by name the cover.
+// Count them before the dossier is written so a local run fails loudly instead of
+// handing in a short set; the dossier's own caps still police the maxima.
+const shotNames = existsSync(join(here, 'screenshots'))
+  ? readdirSync(join(here, 'screenshots')).filter((name) => !name.startsWith('.')).sort()
+  : [];
+if (shotNames.length < 3 || shotNames.length > 4) {
+  console.error(`main.ts: screenshots/ holds ${shotNames.length} images, want 3 or 4: ${shotNames.join(', ')}`);
+  process.exitCode = 1;
+}
 
 // The scorer's own caps (reference/gate.json): only text_max_bytes shapes the bytes; the others refuse an entry the
 // scorer would refuse (more than 4 screenshots or one over 256 KiB; more than 993 files in game/ or 48 MiB of game
@@ -43,6 +64,11 @@ try {
     join(out, 'dossier.json'),
     buildDossier(out, caps),
   );
+  // Airdrop Odyssey: a one-line build summary on stdout, so a local run shows what was
+  // handed in. It reads back only what this program just wrote, and changes no bytes.
+  const dossierBytes = lstatSync(join(out, 'dossier.json')).size;
+  const gameEntries = readdirSync(join(out, 'game'), { recursive: true }).length;
+  console.log(`Airdrop Odyssey build: ${gameEntries} entries under game/, ${shotNames.length} screenshots, dossier.json ${dossierBytes} bytes -> ${out}`);
 } catch (err) {
   if (!(err instanceof DossierError)) throw err;
   // buildDossier stops at its first refusal; print every one, each path with the cap it is over, and exit 1. The
