@@ -38,6 +38,7 @@ export function createAudio() {
   return {
     unlock() { ensure(); },
     toggleMute() { muted = !muted; return muted; },
+    setMuted(value) { muted = Boolean(value); },
     get muted() { return muted; },
     shoot() { tone(720, 0.09, 'square', 0.05, 320); },
     hackerShoot() { tone(220, 0.12, 'sawtooth', 0.04, 140); },
