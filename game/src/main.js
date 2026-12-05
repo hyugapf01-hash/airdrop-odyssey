@@ -5,7 +5,7 @@
 // ?seed=N fixes the world layout. ?shot=start|play|vault|end (with &seed=N) stages that
 // scene instead of running the loop, paints it twice and sets window.__shotReady.
 
-import { BEST_KEY, STEP } from './config.js';
+import { BEST_KEY, PLANETS, STEP } from './config.js';
 import { createRandom } from './random.js';
 import { createWorld, EVENT_AIRDROP, EVENT_FRAGMENT, EVENT_HIT, EVENT_KILL, EVENT_MINE, EVENT_OVER, EVENT_STORM, EVENT_VAULT, EVENT_WARP, EVENT_WIN } from './world.js';
 import { ACTION_CONFIRM, ACTION_INTERACT, ACTION_MUTE, ACTION_PAUSE, createInput } from './input.js';
@@ -71,6 +71,7 @@ function runGame() {
   }
 
   function startGame() {
+    newBest = false;
     world.begin();
     accumulator = 0;
     screen = SCREEN_PLAY;
@@ -78,9 +79,98 @@ function runGame() {
     announce('Playing. Mine BTC, watch your fuel, and claim the airdrops.');
   }
 
+  // DOM menus (title / game over / win) and the touch action bar. The canvas keeps
+  // drawing the world behind them; a click anywhere on a visible menu starts a run.
+  const isTouch = typeof window !== 'undefined'
+    && (navigator.maxTouchPoints > 0 || 'ontouchstart' in window);
+  if (isTouch) document.body.classList.add('touch');
+  const menuTitle = document.getElementById('menu-title');
+  const menuOver = document.getElementById('menu-over');
+  const menuWin = document.getElementById('menu-win');
+  const actionBar = document.getElementById('action-bar');
+  const btnWarp = document.getElementById('btn-warp');
+  const btnVault = document.getElementById('btn-vault');
+  let newBest = false;
+  let shownScreen = null;
+
+  function fmt(n) { return n.toLocaleString('en-US'); }
+
+  function showMenu(menu) {
+    for (const m of [menuTitle, menuOver, menuWin]) {
+      if (m) m.classList.toggle('on', m === menu);
+    }
+    if (actionBar) actionBar.style.display = 'none';
+  }
+
+  function fillEndMenu(scoreEl, bestEl, badgeEl, statsEl, won) {
+    const st = world.state;
+    if (scoreEl) scoreEl.textContent = fmt(st.score);
+    if (bestEl) bestEl.innerHTML = `BEST <b>${fmt(best)}</b>`;
+    if (badgeEl) badgeEl.classList.toggle('show', newBest);
+    if (statsEl) {
+      const p = PLANETS[st.planetIndex];
+      statsEl.innerHTML = won
+        ? `<b>${st.btc.toFixed(1)} BTC</b> secured · <b>${st.stats.kills}</b> hackers down · <b>${st.stats.warps}</b> warps · <b>${st.stats.airdrops}</b> airdrops`
+        : `<b>${st.btc.toFixed(1)} BTC</b> mined · <b>${st.stats.kills}</b> hackers down · <b>${st.stats.airdrops}</b> airdrops · reached <b>${p.name}</b> (${st.planetIndex + 1}/5 worlds)`;
+    }
+  }
+
+  function syncMenus() {
+    if (screen === shownScreen) return;
+    shownScreen = screen;
+    if (screen === SCREEN_TITLE) {
+      const tb = document.getElementById('title-best');
+      if (tb) tb.innerHTML = best > 0 ? `BEST <b>${fmt(best)}</b>` : 'NO RUNS YET — BE THE FIRST';
+      showMenu(menuTitle);
+    } else if (screen === SCREEN_OVER) {
+      fillEndMenu(document.getElementById('over-score'), document.getElementById('over-best'), document.getElementById('over-badge'), document.getElementById('over-stats'), false);
+      showMenu(menuOver);
+    } else if (screen === SCREEN_WIN) {
+      fillEndMenu(document.getElementById('win-score'), document.getElementById('win-best'), document.getElementById('win-badge'), document.getElementById('win-stats'), true);
+      showMenu(menuWin);
+    } else {
+      showMenu(null);
+      if (screen === SCREEN_PLAY && isTouch && actionBar) actionBar.style.display = 'flex';
+    }
+  }
+
+  for (const menu of [menuTitle, menuOver, menuWin]) {
+    if (menu) {
+      menu.addEventListener('click', () => {
+        if (screen === SCREEN_TITLE || screen === SCREEN_OVER || screen === SCREEN_WIN) startGame();
+      });
+    }
+  }
+  if (btnWarp) {
+    const hold = (event) => {
+      event.preventDefault();
+      input.setTouchWarp(true);
+      btnWarp.classList.add('held');
+    };
+    const release = () => {
+      input.setTouchWarp(false);
+      btnWarp.classList.remove('held');
+    };
+    btnWarp.addEventListener('pointerdown', hold);
+    btnWarp.addEventListener('pointerup', release);
+    btnWarp.addEventListener('pointercancel', release);
+    btnWarp.addEventListener('pointerleave', release);
+    btnWarp.addEventListener('contextmenu', (event) => event.preventDefault());
+  }
+  if (btnVault) {
+    btnVault.addEventListener('pointerdown', (event) => {
+      event.preventDefault();
+      input.queueInteract();
+      btnVault.classList.add('held');
+      window.setTimeout(() => btnVault.classList.remove('held'), 150);
+    });
+    btnVault.addEventListener('contextmenu', (event) => event.preventDefault());
+  }
+
   function endGame(won) {
     screen = won ? SCREEN_WIN : SCREEN_OVER;
-    if (world.state.score > best) {
+    newBest = world.state.score > best;
+    if (newBest) {
       best = world.state.score;
       saveBest(best);
     }
@@ -112,13 +202,19 @@ function runGame() {
       world.step(STEP, { tx: 0, ty: 0, fire: false }, true);
       return;
     }
-    // The mouse aims in screen pixels; the world wants world coordinates.
+    if (screen === SCREEN_OVER || screen === SCREEN_WIN) {
+      // Let the death explosion / victory gold keep sparkling behind the end menu.
+      world.step(STEP, { tx: 0, ty: 0, fire: false }, false);
+      return;
+    }
+    // The mouse aims in screen pixels; the touch aim is in VIEW coordinates, and the
+    // world wants world coordinates either way.
     const mouse = input.mouse();
+    const touch = input.touchAim();
     const state = world.state;
-    const aim = input.virtualAim || {
-      x: mouse.x + state.camera.x,
-      y: mouse.y + state.camera.y,
-    };
+    const aim = input.virtualAim || (touch
+      ? { x: touch.x + state.camera.x, y: touch.y + state.camera.y }
+      : { x: mouse.x + state.camera.x, y: mouse.y + state.camera.y });
     const thrust = input.thrust();
     const events = world.step(STEP, {
       tx: thrust.tx, ty: thrust.ty,
@@ -144,17 +240,19 @@ function runGame() {
     accumulator += Math.min((now - last) / 1000, MAX_FRAME);
     last = now;
     handleActions();
-    if (screen === SCREEN_TITLE || screen === SCREEN_PLAY) {
+    if (screen === SCREEN_TITLE || screen === SCREEN_PLAY || screen === SCREEN_OVER || screen === SCREEN_WIN) {
       const interact = pendingInteract;
       pendingInteract = false;
-      while (accumulator >= STEP && (screen === SCREEN_TITLE || screen === SCREEN_PLAY)) {
+      while (accumulator >= STEP && screen !== SCREEN_PAUSED) {
         step(interact);
         accumulator -= STEP;
       }
     } else {
       accumulator = 0;
     }
-    renderer.draw(world.state, screen, best, audio.muted);
+    syncMenus();
+    // Panels off: the DOM menus carry the title / game-over / win screens.
+    renderer.draw(world.state, screen, best, audio.muted, false);
   }
 
   // Leaving the tab pauses a running game rather than letting hackers shoot unseen.

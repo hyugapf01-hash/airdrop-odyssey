@@ -13,6 +13,10 @@ export const SCREEN_WIN = 'win';
 
 const TAU = Math.PI * 2;
 
+/** True on phones/tablets: hints then describe touch controls instead of mouse+keys. */
+const IS_TOUCH = typeof window !== 'undefined'
+  && (navigator.maxTouchPoints > 0 || 'ontouchstart' in window);
+
 export function createRenderer(canvas) {
   const context = canvas.getContext('2d');
   const view = { scale: 1, x: 0, y: 0 };
@@ -487,20 +491,54 @@ export function createRenderer(canvas) {
     return parts.join('  ·  ');
   }
 
+  /** Fraction of the current mission done, for the thin progress bar under the HUD. */
+  function missionFrac(state) {
+    const m = state.mission;
+    if (m === null) return 0;
+    let total = 0;
+    let done = 0;
+    if (m.mine > 0) {
+      total += 1;
+      if (m.mineGot >= m.mine) done += 1;
+    }
+    if (m.kill > 0) {
+      total += 1;
+      if (m.killGot >= m.kill) done += 1;
+    }
+    if (m.fragments > 0) {
+      total += 1;
+      if (m.fragGot >= m.fragments) done += 1;
+    }
+    if (m.vault) {
+      total += 1;
+      if (m.vaultDone) done += 1;
+    }
+    return total === 0 ? 0 : done / total;
+  }
+
   function drawHud(state, muted) {
     context.fillStyle = PALETTE.panel;
     context.fillRect(0, 0, VIEW.width, 58);
     context.fillStyle = PALETTE.panelEdge;
     context.fillRect(0, 58, VIEW.width, 2);
+    // Mission progress: a thin gold bar across the bottom of the HUD.
+    const frac = missionFrac(state);
+    if (frac > 0) {
+      context.fillStyle = 'rgba(255,255,255,0.07)';
+      context.fillRect(0, 58, VIEW.width, 3);
+      context.fillStyle = PALETTE.gold;
+      context.fillRect(0, 58, VIEW.width * frac, 3);
+    }
     // Left: BTC + score.
     text('₿', 22, 38, 26, PALETTE.btc, 'left', '800');
     text(`${state.btc.toFixed(1)} BTC`, 46, 38, 24, PALETTE.text, 'left', '800');
     text(`SCORE ${state.score.toLocaleString('en-US')}`, 46, 53, 12, PALETTE.muted, 'left', '700');
-    // Centre: planet + mission.
+    // Centre: planet progress dots + name + mission.
     const p = PLANETS[state.planetIndex];
-    text(`${state.planetIndex + 1}/5  ${p.name}`, VIEW.width / 2, 26, 19, PALETTE.text, 'center', '800');
+    const dots = '●'.repeat(state.planetIndex + 1) + '○'.repeat(PLANETS.length - state.planetIndex - 1);
+    text(`${dots}  ${p.name}`, VIEW.width / 2, 26, 19, PALETTE.text, 'center', '800');
     text(state.mission !== null && state.mission.done ? 'MISSION COMPLETE — warp gate armed' : missionText(state), VIEW.width / 2, 48, 13, state.mission !== null && state.mission.done ? PALETTE.green : PALETTE.muted, 'center', '700');
-    // Right: fuel / shield / hull bars.
+    // Right: fuel / shield / hull bars. A low bar pulses red so it cannot be missed.
     const bx = VIEW.width - 236;
     const labels = [
       ['FUEL', state.fuel / 100, PALETTE.fuel],
@@ -508,10 +546,11 @@ export function createRenderer(canvas) {
       ['HULL', state.hull / 100, PALETTE.hull],
     ];
     for (let i = 0; i < labels.length; i += 1) {
-      const [label, frac, color] = labels[i];
+      const [label, f, color] = labels[i];
       const y = 12 + i * 15;
-      text(label, bx, y + 10, 11, PALETTE.muted, 'left', '700');
-      bar(bx + 52, y, 168, 9, frac, color);
+      const low = f < 0.25 && Math.sin(state.time * 6) > 0;
+      text(label, bx, y + 10, 11, low ? PALETTE.red : PALETTE.muted, 'left', '700');
+      bar(bx + 52, y, 168, 9, f, low ? PALETTE.red : color);
     }
     if (muted) text('MUTED (M)', VIEW.width - 250, 74, 11, PALETTE.muted, 'left', '700');
   }
@@ -576,7 +615,9 @@ export function createRenderer(canvas) {
   }
 
   function drawHints() {
-    text('WASD thrust · mouse aim · click shoot · Q hold to warp · E vault · P pause · M mute', VIEW.width - 14, VIEW.height - 16, 12, 'rgba(147,160,184,0.8)', 'right');
+    text(IS_TOUCH
+      ? 'Left thumb move · right thumb drag to aim, hold to fire · hold WARP at the gate to jump'
+      : 'WASD thrust · mouse aim · click shoot · Q hold to warp · E vault · P pause · M mute', VIEW.width - 14, VIEW.height - 16, 12, 'rgba(147,160,184,0.8)', 'right');
   }
 
   function drawBanner(state) {
@@ -649,58 +690,73 @@ export function createRenderer(canvas) {
     }
   }
 
-  /** Paint one frame: the world, then the HUD or a panel for the screen the game is on. */
-  function draw(state, screen, best, muted) {
+  /**
+   * Paint one frame: the world, then the HUD or a panel for the screen the game is on.
+   * `panels` is false in the interactive game, where the DOM menu overlays (title,
+   * game over, win) carry the panels instead; the screenshot scenes keep the canvas
+   * panels so ?shot= output is unchanged.
+   */
+  function draw(state, screen, best, muted, panels = true) {
     context.setTransform(1, 0, 0, 1, 0, 0);
     context.fillStyle = PALETTE.backdrop;
     context.fillRect(0, 0, canvas.width, canvas.height);
     context.setTransform(view.scale, 0, 0, view.scale, view.x, view.y);
     drawWorld(state);
     if (screen === SCREEN_TITLE) {
-      drawPanel(
-        'AIRDROP ODYSSEY',
-        [
-          'Pilot your ship across five chain-worlds. Mine BTC, fight quantum hackers,',
-          'dodge quantum storms, crack the vaults — and claim an airdrop on every world.',
-          'The further you fly, the bigger the drop.',
-          `Best score ${best.toLocaleString('en-US')}`,
-        ],
-        'Press SPACE or click to launch',
-        PALETTE.gold,
-      );
-      text('WASD / arrows thrust · mouse aim · click shoot · Q hold at a warp gate · E unlock vault · P pause', VIEW.width / 2, VIEW.height - 48, 14, PALETTE.muted, 'center');
+      if (panels) {
+        drawPanel(
+          'AIRDROP ODYSSEY',
+          [
+            'Pilot your ship across five chain-worlds. Mine BTC, fight quantum hackers,',
+            'dodge quantum storms, crack the vaults — and claim an airdrop on every world.',
+            'The further you fly, the bigger the drop.',
+            `Best score ${best.toLocaleString('en-US')}`,
+          ],
+          'Press SPACE or click to launch',
+          PALETTE.gold,
+        );
+        text(IS_TOUCH
+          ? 'Left thumb: move · Right thumb: drag to aim, hold to fire'
+          : 'WASD / arrows thrust · mouse aim · click shoot · Q hold at a warp gate · E unlock vault · P pause', VIEW.width / 2, VIEW.height - 48, 14, PALETTE.muted, 'center');
+      }
       return;
     }
     drawHud(state, muted);
     drawMinimap(state);
-    drawLog(state);
-    drawHints();
+    // On phones the log and the hint line are unreadable at this scale and sit under
+    // the thumbs; the touch UI (stick, reticle, action buttons) explains itself.
+    if (!IS_TOUCH) drawLog(state);
+    if (!IS_TOUCH) drawHints();
     drawBanner(state);
     drawStormWarning(state);
     if (screen === SCREEN_PAUSED) {
-      drawPanel('PAUSED', ['The stars will wait for you.', `Score ${state.score.toLocaleString('en-US')}  ·  ${state.btc.toFixed(1)} BTC banked`], 'Press P to resume');
+      drawPanel('PAUSED', ['The stars will wait for you.', `Score ${state.score.toLocaleString('en-US')}  ·  ${state.btc.toFixed(1)} BTC banked`], IS_TOUCH ? 'Tap to resume' : 'Press P to resume');
     } else if (screen === SCREEN_OVER) {
-      drawPanel(
-        'SHIP DESTROYED',
-        [
-          `Score ${state.score.toLocaleString('en-US')}  ·  Best ${best.toLocaleString('en-US')}`,
-          `${state.btc.toFixed(1)} BTC mined  ·  ${state.stats.kills} hackers down  ·  ${state.stats.airdrops} airdrops claimed`,
-          `Reached ${PLANETS[state.planetIndex].name} (${state.planetIndex + 1}/5 worlds)`,
-        ],
-        'Press SPACE or click to fly again',
-        PALETTE.red,
-      );
+      if (panels) {
+        drawPanel(
+          'SHIP DESTROYED',
+          [
+            `Score ${state.score.toLocaleString('en-US')}  ·  Best ${best.toLocaleString('en-US')}`,
+            `${state.btc.toFixed(1)} BTC mined  ·  ${state.stats.kills} hackers down  ·  ${state.stats.airdrops} airdrops claimed`,
+            `Reached ${PLANETS[state.planetIndex].name} (${state.planetIndex + 1}/5 worlds)`,
+          ],
+          'Press SPACE or click to fly again',
+          PALETTE.red,
+        );
+      }
     } else if (screen === SCREEN_WIN) {
-      drawPanel(
-        'ODYSSEY COMPLETE',
-        [
-          `Final score ${state.score.toLocaleString('en-US')}  ·  Best ${best.toLocaleString('en-US')}`,
-          `${state.btc.toFixed(1)} BTC secured  ·  ${state.stats.kills} hackers down  ·  ${state.stats.warps} warps  ·  ${state.stats.airdrops} airdrops`,
-          'Every chain-world explored. The Grand Vault is yours.',
-        ],
-        'Press SPACE or click to fly it again',
-        PALETTE.gold,
-      );
+      if (panels) {
+        drawPanel(
+          'ODYSSEY COMPLETE',
+          [
+            `Final score ${state.score.toLocaleString('en-US')}  ·  Best ${best.toLocaleString('en-US')}`,
+            `${state.btc.toFixed(1)} BTC secured  ·  ${state.stats.kills} hackers down  ·  ${state.stats.warps} warps  ·  ${state.stats.airdrops} airdrops`,
+            'Every chain-world explored. The Grand Vault is yours.',
+          ],
+          'Press SPACE or click to fly it again',
+          PALETTE.gold,
+        );
+      }
     }
   }
 

@@ -273,6 +273,7 @@ export function createWorld(random) {
     if (state.mission !== null) state.mission.killGot += 1;
     spawnParticles(hacker.x, hacker.y, '#ff5a5a', 26, 300);
     spawnParticles(hacker.x, hacker.y, '#c07bff', 14, 180);
+    camera.shake = Math.max(camera.shake, 4);
     floater(hacker.x, hacker.y, '+50 PTS', '#ff8a9a');
     addLog('Quantum hacker destroyed (+50 pts)', '#ff8a9a');
     state.shards.push({

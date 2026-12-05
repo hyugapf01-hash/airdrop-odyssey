@@ -2,18 +2,134 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
 <link rel="icon" href="data:,">
 <title>Airdrop Odyssey — mine BTC, dodge quantum storms, claim the airdrops</title>
 <style>
-  html, body { margin: 0; height: 100%; overflow: hidden; background: #05060f; }
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #05060f; overscroll-behavior: none; }
   #game { position: fixed; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; cursor: crosshair; }
   /* Read aloud, never shown: the status line screen readers announce. */
   #status { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  /* Touch controls: drawn over the canvas, never intercepting touches (input.js moves them). */
+  #touch-ui { position: fixed; inset: 0; pointer-events: none; z-index: 2; }
+  #stick-base, #stick-knob, #aim-reticle { position: absolute; display: none; box-sizing: border-box; }
+  #stick-base { width: 112px; height: 112px; border: 2px solid rgba(238, 241, 245, 0.35); border-radius: 50%; background: rgba(8, 12, 26, 0.25); }
+  #stick-knob { width: 48px; height: 48px; border-radius: 50%; background: rgba(242, 201, 76, 0.85); box-shadow: 0 0 12px rgba(242, 201, 76, 0.55); }
+  #aim-reticle { width: 30px; height: 30px; border: 2px solid rgba(242, 201, 76, 0.9); border-radius: 50%; box-shadow: 0 0 10px rgba(242, 201, 76, 0.4); }
+  #aim-reticle::after { content: ''; position: absolute; left: 50%; top: 50%; width: 4px; height: 4px; margin: -2px 0 0 -2px; border-radius: 50%; background: rgba(242, 201, 76, 0.95); }
+
+  /* Menu overlays: title, game over, win. The orbiting ship shows through the middle. */
+  .menu { position: fixed; inset: 0; z-index: 3; display: flex; align-items: center; justify-content: center;
+    padding: calc(16px + env(safe-area-inset-top)) 16px calc(16px + env(safe-area-inset-bottom));
+    background: radial-gradient(ellipse at center, rgba(5, 6, 15, 0.18) 0%, rgba(5, 6, 15, 0.55) 55%, rgba(5, 6, 15, 0.88) 100%);
+    opacity: 0; visibility: hidden; pointer-events: none;
+    transition: opacity 0.35s ease, visibility 0s linear 0.35s; }
+  .menu.on { opacity: 1; visibility: visible; pointer-events: auto; transition: opacity 0.35s ease; }
+  .menu-inner { max-width: 560px; width: 100%; text-align: center; font-family: system-ui, -apple-system, "Segoe UI", sans-serif; color: #eef1f5; }
+  .menu.on .menu-inner { animation: rise 0.45s ease both; }
+  @keyframes rise { from { opacity: 0; transform: translateY(16px); } to { opacity: 1; transform: translateY(0); } }
+  .logo { font-weight: 800; line-height: 0.95; letter-spacing: 0.04em; font-size: clamp(44px, 10vw, 76px); text-shadow: 0 0 32px rgba(242, 201, 76, 0.35); }
+  .logo .logo-a { color: #eef1f5; display: block; }
+  .logo .logo-b { background: linear-gradient(180deg, #ffe08a 0%, #f2a900 60%, #c47f00 100%); -webkit-background-clip: text; background-clip: text; color: transparent; display: block; }
+  .logo.red .logo-b { background: linear-gradient(180deg, #ff9d9d 0%, #ff5a5a 60%, #c22e2e 100%); -webkit-background-clip: text; background-clip: text; }
+  .tagline { margin: 14px auto 0; max-width: 440px; font-size: clamp(14px, 2.6vw, 17px); line-height: 1.5; color: #c6cede; }
+  .btn-play { margin-top: 26px; padding: 16px 58px; font: 800 21px/1 system-ui, -apple-system, "Segoe UI", sans-serif; letter-spacing: 3px;
+    color: #1a1200; background: linear-gradient(180deg, #ffe08a, #f2a900); border: none; border-radius: 999px; cursor: pointer;
+    box-shadow: 0 6px 28px rgba(242, 169, 0, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.6); touch-action: manipulation; }
+  .btn-play:hover { filter: brightness(1.07); }
+  .btn-play:active { transform: scale(0.96); }
+  .tap-hint { margin-top: 12px; font-size: 12px; color: #93a0b8; letter-spacing: 0.06em; }
+  .best { margin-top: 22px; font-size: 13px; font-weight: 700; letter-spacing: 0.18em; color: #93a0b8; }
+  .best b { color: #f2c94c; font-size: 16px; }
+  .final-score { margin-top: 10px; font-size: clamp(40px, 9vw, 64px); font-weight: 800; line-height: 1; color: #eef1f5; }
+  .final-score small { display: block; margin-bottom: 6px; font-size: 12px; font-weight: 700; letter-spacing: 0.22em; color: #93a0b8; }
+  .new-best { display: none; margin: 12px auto 0; width: fit-content; padding: 5px 12px; border-radius: 999px;
+    background: rgba(94, 230, 168, 0.15); border: 1px solid #5ee6a8; color: #5ee6a8; font-size: 12px; font-weight: 800; letter-spacing: 0.14em; }
+  .new-best.show { display: block; }
+  .run-stats { margin-top: 14px; font-size: 14px; line-height: 1.7; color: #c6cede; }
+  .run-stats b { color: #eef1f5; }
+  .howto { margin-top: 24px; text-align: left; background: rgba(8, 12, 26, 0.82); border: 1px solid #2a3a5f; border-radius: 14px; padding: 14px 18px; font-size: 14px; line-height: 2; color: #c6cede; }
+  .howto h2 { margin: 0 0 2px; font-size: 12px; letter-spacing: 0.2em; color: #f2c94c; }
+  .howto .row { display: flex; gap: 10px; align-items: baseline; }
+  .howto .key { flex: 0 0 auto; min-width: 118px; font-weight: 700; color: #eef1f5; }
+  body:not(.touch) .howto-touch { display: none; }
+  body.touch .howto-desktop { display: none; }
+  kbd { padding: 1px 7px; border: 1px solid #2a3a5f; border-bottom-width: 2px; border-radius: 6px; background: rgba(255, 255, 255, 0.07); font: 700 12px system-ui, sans-serif; color: #eef1f5; }
+
+  /* Touch action buttons during play (WARP hold, VAULT tap). Shown by main.js on touch only. */
+  #action-bar { position: fixed; left: 50%; bottom: calc(16px + env(safe-area-inset-bottom)); transform: translateX(-50%);
+    z-index: 3; display: none; gap: 12px; pointer-events: none; }
+  #action-bar button { pointer-events: auto; width: 62px; height: 62px; border-radius: 50%; touch-action: none; user-select: none; -webkit-user-select: none;
+    font: 800 11px/1.2 system-ui, -apple-system, "Segoe UI", sans-serif; letter-spacing: 0.08em; color: #eef1f5;
+    background: rgba(8, 12, 26, 0.72); border: 2px solid rgba(79, 195, 247, 0.65); box-shadow: 0 2px 12px rgba(0, 0, 0, 0.4); }
+  #btn-vault { border-color: rgba(242, 201, 76, 0.7); }
+  #action-bar button.held { background: rgba(79, 195, 247, 0.85); color: #04121f; }
+  #btn-vault.held { background: rgba(242, 201, 76, 0.9); color: #1a1200; }
 </style>
 </head>
 <body>
 <canvas id="game" aria-label="Airdrop Odyssey: pilot your ship across five chain-worlds, mine BTC, fight quantum hackers, unlock vaults and claim escalating airdrops"></canvas>
+<div id="touch-ui" aria-hidden="true">
+  <div id="stick-base"></div>
+  <div id="stick-knob"></div>
+  <div id="aim-reticle"></div>
+</div>
+
+<div id="menu-title" class="menu on" role="dialog" aria-label="Airdrop Odyssey">
+  <div class="menu-inner">
+    <div class="logo"><span class="logo-a">AIRDROP</span><span class="logo-b">ODYSSEY</span></div>
+    <p class="tagline">Mine BTC across five chain-worlds. Dodge quantum storms. Claim the airdrop.</p>
+    <button class="btn-play" type="button">▶&nbsp; PLAY</button>
+    <p class="tap-hint">OR TAP ANYWHERE</p>
+    <p class="best" id="title-best">BEST <b>0</b></p>
+    <div class="howto">
+      <h2>HOW TO PLAY</h2>
+      <div class="howto-touch">
+        <div class="row"><span class="key">🕹️ Left thumb</span><span>Move the ship</span></div>
+        <div class="row"><span class="key">🎯 Right thumb</span><span>Drag to aim — hold to fire</span></div>
+        <div class="row"><span class="key">🌀 WARP button</span><span>Hold at the gate to jump</span></div>
+        <div class="row"><span class="key">🔓 VAULT button</span><span>Tap near the vault to unlock</span></div>
+      </div>
+      <div class="howto-desktop">
+        <div class="row"><span class="key"><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd></span><span>Thrust</span></div>
+        <div class="row"><span class="key">Mouse</span><span>Aim — hold click to shoot</span></div>
+        <div class="row"><span class="key"><kbd>Q</kbd> hold</span><span>Warp at the gate</span></div>
+        <div class="row"><span class="key"><kbd>E</kbd> / <kbd>P</kbd> / <kbd>M</kbd></span><span>Vault / pause / mute</span></div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div id="menu-over" class="menu" role="dialog" aria-label="Game over">
+  <div class="menu-inner">
+    <div class="logo red"><span class="logo-a">SHIP</span><span class="logo-b">DESTROYED</span></div>
+    <p class="final-score"><small>FINAL SCORE</small><span id="over-score">0</span></p>
+    <p class="new-best" id="over-badge">★ NEW BEST ★</p>
+    <p class="best" id="over-best">BEST <b>0</b></p>
+    <p class="run-stats" id="over-stats"></p>
+    <button class="btn-play" type="button">↻&nbsp; FLY AGAIN</button>
+    <p class="tap-hint">OR TAP ANYWHERE</p>
+  </div>
+</div>
+
+<div id="menu-win" class="menu" role="dialog" aria-label="Odyssey complete">
+  <div class="menu-inner">
+    <div class="logo"><span class="logo-a">ODYSSEY</span><span class="logo-b">COMPLETE</span></div>
+    <p class="tagline">Every chain-world explored. The Grand Vault is yours.</p>
+    <p class="final-score"><small>FINAL SCORE</small><span id="win-score">0</span></p>
+    <p class="new-best" id="win-badge">★ NEW BEST ★</p>
+    <p class="best" id="win-best">BEST <b>0</b></p>
+    <p class="run-stats" id="win-stats"></p>
+    <button class="btn-play" type="button">↻&nbsp; FLY IT AGAIN</button>
+    <p class="tap-hint">OR TAP ANYWHERE</p>
+  </div>
+</div>
+
+<div id="action-bar">
+  <button id="btn-warp" type="button" aria-label="Hold to warp">WARP</button>
+  <button id="btn-vault" type="button" aria-label="Unlock vault">VAULT</button>
+</div>
+
 <p id="status" role="status" aria-live="polite"></p>
 <script type="module" src="./src/main.js"></script>
 </body>
