@@ -112,3 +112,6 @@ export const FONT = 'system-ui, -apple-system, "Segoe UI", sans-serif';
 
 /** Where the best score is kept between visits (this browser only). */
 export const BEST_KEY = 'airdrop-odyssey.best';
+
+/** Where the settings (sound on/off, …) are kept between visits (this browser only). */
+export const SETTINGS_KEY = 'airdrop-odyssey.settings';
